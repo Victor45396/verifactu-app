@@ -16,6 +16,7 @@
   "dependencies": {
     "@verifactu/aeat-client": "workspace:*",
     "pg": "^8.23.1",
+    "tsx": "^4.23.16",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -25,7 +26,6 @@
     "@verifactu/billing": "workspace:*",
     "@verifactu/verifactu": "workspace:*",
     "jose": "^6.3.1",
-    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

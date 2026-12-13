@@ -1,0 +1,18 @@
+name: Esquemes de l'AEAT
+
+# Comprova que les còpies dels XSD i del WSDL coincideixen amb les oficials de l'AEAT.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [test, prod]
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/verify-aeat-schemas.sh ${{ matrix.env }}

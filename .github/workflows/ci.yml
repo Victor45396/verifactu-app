@@ -31,3 +31,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg APP=api -t verifactu-api .
+      - run: docker build --build-arg APP=worker -t verifactu-worker .
+      - run: >-
+          docker build -f apps/web/Dockerfile
+          --build-arg VITE_SUPABASE_URL=https://exemple.supabase.co
+          --build-arg VITE_SUPABASE_ANON_KEY=anon
+          --build-arg VITE_API_URL=https://api.exemple.cat
+          -t verifactu-web .
