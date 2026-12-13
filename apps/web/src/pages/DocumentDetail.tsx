@@ -8,7 +8,7 @@ import { repo } from '../data';
 import { useAction, useBankAccounts, useCompany, useDocument, usePayments, useRecords } from '../data/hooks';
 import { KIND_LABELS, isFiscalKind, type DocumentKind, type Payment } from '../data/types';
 import { date, money, pct, today } from '../lib/format';
-import { computeTotals, lineBase, round2 } from '../lib/totals';
+import { computeTotals, lineBase, payableOf, pendingOf } from '../lib/totals';
 import { DocumentEditor } from './DocumentEditor';
 import type { DocumentSection } from './DocumentsPage';
 
@@ -50,7 +50,7 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
   const docRecords = records.filter((r) => r.documentId === doc.id).sort((a, b) => a.chainSeq - b.chainSeq);
   const alta = docRecords.find((r) => r.recordType === 'alta');
   const bank = banks.find((b) => b.isDefault);
-  const pending = round2(doc.grandTotal - doc.paidAmount);
+  const pending = pendingOf(doc);
 
   return (
     <>
@@ -156,7 +156,8 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
                 <div key={b.rate} className="flex justify-between py-1"><dt className="text-slate-500">IVA {pct(b.rate)} s/ {money(b.base)}</dt><dd className="tabular-nums">{money(b.tax)}</dd></div>
               ))}
               {totals.withholding !== 0 && <div className="flex justify-between py-1"><dt className="text-slate-500">Retenció IRPF {pct(doc.withholdingPct)}</dt><dd className="tabular-nums">−{money(totals.withholding)}</dd></div>}
-              <div className="mt-1 flex justify-between border-t border-slate-300 pt-2 text-base font-semibold text-ink"><dt>Total</dt><dd className="tabular-nums">{money(doc.grandTotal)}</dd></div>
+              <div className="mt-1 flex justify-between border-t border-slate-300 pt-2 text-base font-semibold text-ink"><dt>Total factura</dt><dd className="tabular-nums">{money(doc.grandTotal)}</dd></div>
+              {totals.withholding !== 0 && <div className="flex justify-between py-1 font-medium text-ink"><dt>Total a cobrar</dt><dd className="tabular-nums">{money(payableOf(doc))}</dd></div>}
             </dl>
           </div>
           {bank && fiscal && <p className="mt-8 text-xs text-slate-500">Forma de pagament: transferència a {bank.iban.replace(/(.{4})/g, '$1 ').trim()}</p>}

@@ -1,0 +1,221 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { z, ZodError } from 'zod';
+import type { AuditContext } from './audit.js';
+import { audit } from './audit.js';
+import type { AuthUser, TokenVerifier } from './auth.js';
+import type { Db } from './db.js';
+import { fromDbError, HttpError, notFound } from './errors.js';
+import type { RecordGenerator } from './ports/record-generator.js';
+import {
+  cancelSchema, convertSchema, draftSchema, draftUpdateSchema, emailSchema, issueSchema, paymentSchema, periodSchema, rectifySchema, vatReportSchema,
+} from './schemas.js';
+import { DocumentService, loadDocument, loadLines } from './services/documents.js';
+import type { Mailer } from './services/mailer.js';
+import { requireRole } from './services/membership.js';
+import { renderDocumentPdf, type PdfExtras } from './services/pdf.js';
+import { documentsWorkbook, quarterRange, vatReport, vatWorkbook } from './services/reports.js';
+
+export interface AppDeps {
+  db: Db;
+  verifier: TokenVerifier;
+  records: RecordGenerator;
+  mailer: Mailer;
+  /** Afegeix el QR i la llegenda al PDF (motor VERI*FACTU, fase 6). */
+  pdfExtras?: (companyId: string, documentId: string) => Promise<Pick<PdfExtras, 'qr'>>;
+  corsOrigin?: string;
+  logger?: boolean;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest { user: AuthUser }
+}
+
+const params = z.object({ companyId: z.string().uuid(), id: z.string().uuid().optional() });
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export function buildApp(deps: AppDeps): FastifyInstance {
+  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 1_048_576, trustProxy: true });
+  const docs = new DocumentService({ db: deps.db, records: deps.records });
+
+  app.decorateRequest('user', null as unknown as AuthUser);
+
+  // Capçaleres de seguretat bàsiques i CORS estricte
+  app.addHook('onSend', async (req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cache-Control', 'no-store');
+    const origin = req.headers.origin;
+    if (origin && deps.corsOrigin && origin === deps.corsOrigin) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Vary', 'Origin');
+    }
+  });
+  app.options('/*', async (req, reply) => {
+    if (req.headers.origin === deps.corsOrigin) {
+      reply.header('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE');
+      reply.header('Access-Control-Allow-Headers', 'authorization,content-type');
+      reply.header('Access-Control-Max-Age', '600');
+    }
+    return reply.code(204).send();
+  });
+
+  app.addHook('onRequest', async (req) => {
+    if (req.method === 'OPTIONS' || req.url === '/health') return;
+    const h = req.headers.authorization;
+    if (!h?.startsWith('Bearer ')) throw new HttpError(401, 'unauthorized', 'Cal iniciar sessió');
+    req.user = await deps.verifier.verify(h.slice(7));
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof ZodError) {
+      return reply.code(400).send({ error: 'bad_request', message: 'Dades no vàlides', details: err.issues });
+    }
+    const http = err instanceof HttpError ? err : fromDbError(err);
+    if (http) return reply.code(http.status).send({ error: http.code, message: http.message, ...(http.details ? { details: http.details } : {}) });
+    const e = err as { statusCode?: number; message?: string };
+    if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ error: 'bad_request', message: e.message });
+    req.log.error(err);
+    return reply.code(500).send({ error: 'internal', message: 'Error intern' });
+  });
+
+  const ctx = (req: FastifyRequest): AuditContext => ({ userId: req.user.id, ip: req.ip, userAgent: req.headers['user-agent'] });
+  const p = (req: FastifyRequest) => params.parse(req.params) as { companyId: string; id: string };
+
+  app.get('/health', async () => ({ ok: true }));
+
+  app.get('/v1/me', async (req) => {
+    const { rows } = await deps.db.pool.query(
+      `select m.company_id, m.role, c.legal_name, c.nif from public.company_members m join public.companies c on c.id = m.company_id where m.user_id = $1`, [req.user.id]);
+    return { user: req.user, companies: rows };
+  });
+
+  // --- Documents -----------------------------------------------------------
+  app.post('/v1/companies/:companyId/documents', async (req, reply) => {
+    const { companyId } = p(req);
+    const id = await docs.createDraft(ctx(req), companyId, draftSchema.parse(req.body));
+    return reply.code(201).send({ id });
+  });
+
+  app.put('/v1/companies/:companyId/documents/:id', async (req) => {
+    const { companyId, id } = p(req);
+    await docs.updateDraft(ctx(req), companyId, id, draftUpdateSchema.parse(req.body));
+    return { id };
+  });
+
+  app.delete('/v1/companies/:companyId/documents/:id', async (req, reply) => {
+    const { companyId, id } = p(req);
+    await docs.deleteDraft(ctx(req), companyId, id);
+    return reply.code(204).send();
+  });
+
+  app.get('/v1/companies/:companyId/documents/:id', async (req) => {
+    const { companyId, id } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    return deps.db.asUser(req.user.id, async (tx) => ({ document: await loadDocument(tx, companyId, id), lines: await loadLines(tx, id) }));
+  });
+
+  app.post('/v1/companies/:companyId/documents/:id/issue', async (req) => {
+    const { companyId, id } = p(req);
+    return docs.issue(ctx(req), companyId, id, issueSchema.parse(req.body ?? {}));
+  });
+
+  app.post('/v1/companies/:companyId/documents/:id/cancel', async (req) => {
+    const { companyId, id } = p(req);
+    return docs.cancel(ctx(req), companyId, id, cancelSchema.parse(req.body).reason);
+  });
+
+  app.post('/v1/companies/:companyId/documents/:id/rectify', async (req, reply) => {
+    const { companyId, id } = p(req);
+    const newId = await docs.rectify(ctx(req), companyId, id, rectifySchema.parse(req.body));
+    return reply.code(201).send({ id: newId });
+  });
+
+  app.post('/v1/companies/:companyId/documents/:id/convert', async (req, reply) => {
+    const { companyId, id } = p(req);
+    const b = convertSchema.parse(req.body);
+    const newId = await docs.convert(ctx(req), companyId, id, b.target, b.seriesId);
+    return reply.code(201).send({ id: newId });
+  });
+
+  app.post('/v1/companies/:companyId/documents/:id/payments', async (req, reply) => {
+    const { companyId, id } = p(req);
+    const payId = await docs.addPayment(ctx(req), companyId, id, paymentSchema.parse(req.body));
+    return reply.code(201).send({ id: payId });
+  });
+
+  const pdfFor = async (userId: string, companyId: string, id: string) => {
+    const { doc, lines, extras } = await deps.db.asUser(userId, async (tx) => {
+      const doc = await loadDocument(tx, companyId, id);
+      const lines = await loadLines(tx, id);
+      const extras: PdfExtras = {};
+      if (doc.rectified_document_id) {
+        const r = await loadDocument(tx, companyId, doc.rectified_document_id);
+        extras.rectifiedNumber = r.number; extras.rectifiedDate = r.issue_date;
+      }
+      const bank = (await tx.query<{ iban: string }>('select iban from public.bank_accounts where company_id = $1 order by is_default desc limit 1', [companyId])).rows[0];
+      if (bank) extras.bank = bank;
+      if (!doc.issuer_snapshot) {
+        const c = (await tx.query('select nif, legal_name, trade_name, address_line, postal_code, city from public.companies where id = $1', [companyId])).rows[0];
+        doc.issuer_snapshot = c;
+      }
+      return { doc, lines, extras };
+    });
+    if (deps.pdfExtras && doc.status !== 'draft') Object.assign(extras, await deps.pdfExtras(companyId, id));
+    return { doc, bytes: await renderDocumentPdf(doc, lines, extras) };
+  };
+
+  app.get('/v1/companies/:companyId/documents/:id/pdf', async (req, reply) => {
+    const { companyId, id } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    const { doc, bytes } = await pdfFor(req.user.id, companyId, id);
+    return reply.type('application/pdf')
+      .header('Content-Disposition', `inline; filename="${(doc.number ?? 'esborrany').replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+      .send(Buffer.from(bytes));
+  });
+
+  app.post('/v1/companies/:companyId/documents/:id/email', async (req) => {
+    const { companyId, id } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing']);
+    const body = emailSchema.parse(req.body);
+    const { doc, bytes } = await pdfFor(req.user.id, companyId, id);
+    if (doc.status === 'draft') throw new HttpError(409, 'conflict', 'No es pot enviar un esborrany');
+    const issuer = doc.issuer_snapshot ?? {};
+    const name = String(issuer.trade_name || issuer.legal_name || '');
+    const info = await deps.mailer.send({
+      to: body.to, cc: body.cc,
+      subject: body.subject ?? `${name}: document ${doc.number}`,
+      text: body.message ?? `Bon dia,\n\nUs adjuntem el document ${doc.number}.\n\nSalutacions,\n${name}`,
+      attachments: [{ filename: `${doc.number}.pdf`, content: Buffer.from(bytes), contentType: 'application/pdf' }],
+    });
+    await deps.db.asUser(req.user.id, async (tx) => {
+      await tx.query('update public.documents set emailed_at = now() where id = $1 and company_id = $2', [id, companyId]);
+      await audit(tx, ctx(req), { companyId, action: 'document.email', entity: 'documents', entityId: id, details: { to: body.to, messageId: info.messageId } });
+    });
+    return { sent: true, messageId: info.messageId };
+  });
+
+  // --- Informes i exportacions --------------------------------------------
+  app.get('/v1/companies/:companyId/exports/documents.xlsx', async (req, reply) => {
+    const { companyId } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    const { from, to } = periodSchema.parse(req.query);
+    const buf = await deps.db.asUser(req.user.id, (tx) => documentsWorkbook(tx, companyId, from, to));
+    return reply.type(XLSX).header('Content-Disposition', `attachment; filename="documents_${from}_${to}.xlsx"`).send(buf);
+  });
+
+  app.get('/v1/companies/:companyId/reports/vat', async (req, reply) => {
+    const { companyId } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    const q = vatReportSchema.parse(req.query);
+    const { from, to } = quarterRange(q.year, q.quarter);
+    const report = await deps.db.asUser(req.user.id, (tx) => vatReport(tx, companyId, from, to));
+    if (q.format === 'xlsx') {
+      return reply.type(XLSX).header('Content-Disposition', `attachment; filename="iva_${q.year}${q.quarter ? `_T${q.quarter}` : ''}.xlsx"`).send(await vatWorkbook(report));
+    }
+    return report;
+  });
+
+  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'not_found', message: notFound('Ruta').message }));
+
+  return app;
+}

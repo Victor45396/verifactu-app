@@ -1,0 +1,25 @@
+{
+  "name": "@verifactu/billing",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Motor de facturació: càlculs, desglossament d'impostos i validacions (RD 1619/2012)",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

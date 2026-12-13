@@ -15,13 +15,18 @@ describe('càlcul previ de totals', () => {
       { rate: 21, surchargeRate: 0, base: 120.1, tax: 25.22, surcharge: 0 },
       { rate: 10, surchargeRate: 0, base: 50, tax: 5, surcharge: 0 },
     ]);
-    expect(t).toMatchObject({ base: 170.1, tax: 30.22, total: 200.32 });
+    expect(t).toMatchObject({ base: 170.1, tax: 30.22, invoiceTotal: 200.32, payable: 200.32 });
   });
   it('resta la retenció d\'IRPF', () => {
     const t = computeTotals([{ quantity: 1, unitPrice: 1000, discountPct: 0, taxRate: 21 }], 15);
-    expect(t).toMatchObject({ base: 1000, tax: 210, withholding: 150, total: 1060 });
+    expect(t).toMatchObject({ base: 1000, tax: 210, withholding: 150, invoiceTotal: 1210, payable: 1060 });
   });
   it('admet línies negatives (rectificatives per diferències)', () => {
-    expect(computeTotals([{ quantity: -1, unitPrice: 100, discountPct: 0, taxRate: 21 }]).total).toBe(-121);
+    expect(computeTotals([{ quantity: -1, unitPrice: 100, discountPct: 0, taxRate: 21 }]).invoiceTotal).toBe(-121);
+  });
+  it('fa servir aritmètica decimal exacta (el mateix motor que el servidor)', () => {
+    // 1.005 × 1 en coma flotant és 1.00499…; el motor decimal l'arrodoneix a 1.01
+    expect(lineBase({ quantity: 1, unitPrice: 1.005, discountPct: 0, taxRate: 21 })).toBe(1.01);
+    expect(computeTotals([{ quantity: 3, unitPrice: 0.1, discountPct: 0, taxRate: 21 }]).base).toBe(0.3);
   });
 });
