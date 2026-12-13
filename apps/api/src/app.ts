@@ -13,6 +13,7 @@ import { DocumentService, loadDocument, loadLines } from './services/documents.j
 import type { Mailer } from './services/mailer.js';
 import { requireRole } from './services/membership.js';
 import { renderDocumentPdf, type PdfExtras } from './services/pdf.js';
+import { verifyChain } from '@verifactu/verifactu';
 import { documentsWorkbook, quarterRange, vatReport, vatWorkbook } from './services/reports.js';
 
 export interface AppDeps {
@@ -192,6 +193,45 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       await audit(tx, ctx(req), { companyId, action: 'document.email', entity: 'documents', entityId: id, details: { to: body.to, messageId: info.messageId } });
     });
     return { sent: true, messageId: info.messageId };
+  });
+
+  // --- VERI*FACTU: registres, historial i integritat -----------------------
+  app.get('/v1/companies/:companyId/verifactu/records', async (req) => {
+    const { companyId } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    const q = z.object({ documentId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(500).default(100), before: z.coerce.number().int().optional() }).parse(req.query);
+    return deps.db.asUser(req.user.id, async (tx) => {
+      const { rows } = await tx.query(
+        `select r.id, r.chain_seq, r.record_type, r.document_id, r.invoice_number, r.invoice_date::text, r.invoice_type, r.tax_total, r.grand_total,
+                r.previous_hash, r.hash, r.generated_at_text, r.subsanacion, r.environment, r.qr_url, r.created_at,
+                s.state, s.error_code, s.error_description, s.received_at
+           from public.verifactu_records r left join public.verifactu_record_status s on s.record_id = r.id
+          where r.company_id = $1 and ($2::uuid is null or r.document_id = $2) and ($3::bigint is null or r.chain_seq < $3)
+          order by r.chain_seq desc limit $4`, [companyId, q.documentId ?? null, q.before ?? null, q.limit]);
+      return { records: rows };
+    });
+  });
+
+  app.get('/v1/companies/:companyId/verifactu/records/:id', async (req) => {
+    const { companyId, id } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    return deps.db.asUser(req.user.id, async (tx) => {
+      const r = (await tx.query('select * from public.verifactu_records where id = $1 and company_id = $2', [id, companyId])).rows[0];
+      if (!r) throw notFound('Registre');
+      const responses = (await tx.query('select * from public.verifactu_record_responses where record_id = $1 order by received_at', [id])).rows;
+      return { record: r, responses };
+    });
+  });
+
+  app.get('/v1/companies/:companyId/verifactu/integrity', async (req) => {
+    const { companyId } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    return deps.db.asUser(req.user.id, async (tx) => {
+      const { rows } = await tx.query<{ id: string; chain_seq: string; hash: string; previous_hash: string | null; hash_input: string; xml: string }>(
+        `select r.id, r.chain_seq, r.hash, r.previous_hash, r.hash_input, r.xml from public.verifactu_records r
+           join public.companies c on c.id = r.company_id and c.nif = r.issuer_nif where r.company_id = $1 order by r.chain_seq`, [companyId]);
+      return verifyChain(rows.map((r) => ({ id: r.id, chainSeq: Number(r.chain_seq), hash: r.hash, previousHash: r.previous_hash, hashInput: r.hash_input, xml: r.xml })));
+    });
   });
 
   // --- Informes i exportacions --------------------------------------------

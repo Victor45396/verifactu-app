@@ -14,6 +14,14 @@ const schema = z.object({
   /** smtp://usuari:contrasenya@servidor:587. Sense valor, els correus no s'envien (es desen en JSON). */
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default('Facturació <no-reply@localhost>'),
+  // SistemaInformatico (OM HAC/1177/2024): dades del productor i del programari
+  VF_PRODUCER_NAME: z.string().max(120).optional(),
+  VF_PRODUCER_NIF: z.string().length(9).optional(),
+  VF_SYSTEM_NAME: z.string().max(30).default('VerifactuApp'),
+  VF_SYSTEM_ID: z.string().length(2).default('VA'),
+  VF_SYSTEM_VERSION: z.string().max(50).default('0.6.0'),
+  VF_INSTALLATION_NUMBER: z.string().max(100).optional(),
+  VF_MULTI_OT: z.enum(['S', 'N']).default('S'),
 }).refine((c) => c.SUPABASE_JWT_SECRET || c.SUPABASE_JWKS_URL, {
   message: 'Cal SUPABASE_JWT_SECRET o SUPABASE_JWKS_URL',
 });

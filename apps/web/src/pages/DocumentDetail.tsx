@@ -3,11 +3,13 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { DocumentStatusBadge, RecordStateBadge } from '../components/badges';
+import { QrCode } from '../components/QrCode';
 import { Button, Card, Field, Input, Modal, Notice, Select } from '../components/ui';
 import { repo } from '../data';
 import { useAction, useBankAccounts, useCompany, useDocument, usePayments, useRecords } from '../data/hooks';
 import { KIND_LABELS, isFiscalKind, type DocumentKind, type Payment } from '../data/types';
 import { date, money, pct, today } from '../lib/format';
+import { qrUrl } from '../lib/qr';
 import { computeTotals, lineBase, payableOf, pendingOf } from '../lib/totals';
 import { DocumentEditor } from './DocumentEditor';
 import type { DocumentSection } from './DocumentsPage';
@@ -140,10 +142,17 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
           <div className="mt-6 flex flex-col-reverse justify-between gap-6 sm:flex-row sm:items-end">
             {fiscal && (
               <div className="flex items-center gap-4">
-                <div className="flex h-28 w-28 shrink-0 items-center justify-center border-2 border-dashed border-slate-300 p-2 text-center text-[10px] leading-tight text-slate-400"
-                  aria-label="Espai reservat per al codi QR">
-                  QR de l'AEAT<br />(motor VERI*FACTU, fase 6)
-                </div>
+                {alta && doc.number && doc.issueDate ? (
+                  <a href={qrUrl(company.aeatEnv, { nif: company.nif, number: doc.number, isoDate: doc.issueDate, importeTotal: doc.grandTotal })}
+                    target="_blank" rel="noreferrer" title="Verificar a la seu electrònica de l'AEAT">
+                    <QrCode value={qrUrl(company.aeatEnv, { nif: company.nif, number: doc.number, isoDate: doc.issueDate, importeTotal: doc.grandTotal })}
+                      className="h-[35mm] w-[35mm] shrink-0 [&>svg]:h-full [&>svg]:w-full" />
+                  </a>
+                ) : (
+                  <div className="flex h-28 w-28 shrink-0 items-center justify-center border-2 border-dashed border-slate-300 p-2 text-center text-[10px] leading-tight text-slate-400">
+                    El QR apareix en emetre la factura
+                  </div>
+                )}
                 <div className="text-xs text-slate-600">
                   <p className="font-semibold tracking-wide text-ink">VERI*FACTU</p>
                   <p>Factura verificable en la sede electrónica de la AEAT</p>

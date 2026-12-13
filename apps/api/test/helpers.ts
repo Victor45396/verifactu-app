@@ -1,63 +1,29 @@
-import { createHash, randomInt } from 'node:crypto';
-import { toAeatDate } from '@verifactu/billing';
+import { randomInt } from 'node:crypto';
+import { PgRecordGenerator, type SystemInfo } from '@verifactu/verifactu';
 import { SignJWT } from 'jose';
 import pg from 'pg';
 import { buildApp } from '../src/app.js';
 import { supabaseVerifier } from '../src/auth.js';
-import { Db, type Tx } from '../src/db.js';
-import type { AltaContext, AnulacionContext, GeneratedRecord, RecordGenerator } from '../src/ports/record-generator.js';
+import { Db } from '../src/db.js';
+import type { RecordGenerator } from '../src/ports/record-generator.js';
+import { qrExtras } from '../src/services/qr-extras.js';
 import { createMailer } from '../src/services/mailer.js';
 import { API_DATABASE_URL } from './global-setup.js';
 
 export const SECRET = 'secret-de-proves-de-com-a-minim-32-caracters';
 export const db = Db.fromUrl(API_DATABASE_URL, 5);
-const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex').toUpperCase();
 
-/** Hora de Madrid ISO 8601 amb zona, sense mil·lisegons. */
-export function madridTimestamp(d = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset' }).formatToParts(d);
-  const g = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
-  return `${g('year')}-${g('month')}-${g('day')}T${g('hour')}:${g('minute')}:${g('second')}${g('timeZoneName').replace('GMT', '') || '+00:00'}`;
-}
+export const system: SystemInfo = {
+  producerName: 'Productor de Prova SL', producerNif: 'B12345674', name: 'VerifactuApp', id: 'VA',
+  version: '0.6.0-test', installationNumber: 'TEST-0001', onlyVerifactu: true, multiOt: true, multipleOt: false,
+};
 
-/**
- * Generador de proves: encadena registres i calcula l'empremta segons l'especificació,
- * però amb un XML buit. El generador real és el de la fase 6.
- */
-export class TestRecordGenerator implements RecordGenerator {
-  calls: string[] = [];
-  private async insert(tx: Tx, type: 'alta' | 'anulacion', company: { id: string; nif: string }, docId: string, number: string, date: string, extra: { invoiceType?: string; tax?: string; total?: string }): Promise<GeneratedRecord> {
-    const h = (await tx.query<{ last_record_id: string; last_hash: string; last_seq: string }>(
-      'select last_record_id, last_hash, last_seq from public.verifactu_chain_heads where issuer_nif = $1 for update', [company.nif])).rows[0];
-    const gen = madridTimestamp();
-    const prev = h?.last_hash ?? '';
-    const input = type === 'alta'
-      ? `IDEmisorFactura=${company.nif}&NumSerieFactura=${number}&FechaExpedicionFactura=${toAeatDate(date)}&TipoFactura=${extra.invoiceType}&CuotaTotal=${extra.tax}&ImporteTotal=${extra.total}&Huella=${prev}&FechaHoraHusoGenRegistro=${gen}`
-      : `IDEmisorFacturaAnulada=${company.nif}&NumSerieFacturaAnulada=${number}&FechaExpedicionFacturaAnulada=${toAeatDate(date)}&Huella=${prev}&FechaHoraHusoGenRegistro=${gen}`;
-    const hash = sha(input);
-    const { rows } = await tx.query<{ id: string }>(
-      `insert into public.verifactu_records (company_id, issuer_nif, chain_seq, record_type, document_id, invoice_number, invoice_date, invoice_type,
-         tax_total, grand_total, previous_record_id, previous_hash, generated_at, generated_at_text, hash_input, hash, xml, system_info, environment)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::timestamptz,$14,$15,$16,'<prova/>','{}'::jsonb,'test') returning id`,
-      [company.id, company.nif, h ? Number(h.last_seq) + 1 : 1, type, docId, number, date, extra.invoiceType ?? null, extra.tax ?? null, extra.total ?? null,
-       h?.last_record_id ?? null, h?.last_hash ?? null, gen, gen, input, hash]);
-    this.calls.push(`${type}:${number}`);
-    return { recordId: rows[0]!.id, hash, qrUrl: null };
-  }
-  alta(tx: Tx, c: AltaContext) {
-    // La CuotaTotal i l'ImporteTotal es confirmaran a la fase 6 contra l'especificació.
-    return this.insert(tx, 'alta', c.company, c.document.id, c.document.number, c.document.issueDate, { invoiceType: c.document.invoiceType, tax: c.totals.tax, total: c.totals.invoiceTotal });
-  }
-  anulacion(tx: Tx, c: AnulacionContext) {
-    return this.insert(tx, 'anulacion', c.company, c.document.id, c.document.number, c.document.issueDate, {});
-  }
-}
-
-export function makeApp(records: RecordGenerator = new TestRecordGenerator()) {
+export function makeApp(records: RecordGenerator = new PgRecordGenerator({ system })) {
   const mailer = createMailer({ from: 'Proves <proves@exemple.test>' });
   const sent: unknown[] = [];
   const app = buildApp({
     db, records, corsOrigin: 'http://localhost:5173',
+    pdfExtras: (c, d) => qrExtras(db, c, d),
     verifier: supabaseVerifier({ secret: SECRET, audience: 'authenticated' }),
     mailer: { send: async (m) => { sent.push(m); return mailer.send(m); } },
   });
