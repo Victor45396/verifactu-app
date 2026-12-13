@@ -42,7 +42,7 @@ Tres capes, cadascuna independent:
 
 ## Còpies de seguretat
 - Supabase fa còpies diàries i, segons el pla, recuperació a un moment concret (PITR).
-- A més, `scripts/backup.sh` fa una còpia xifrada (pg_dump + AES-256, PBKDF2 600.000 iteracions) amb empremta SHA-256, per guardar-la fora de Supabase. `scripts/restore.sh` la comprova i la restaura **només en una base de dades buida**.
+- A més, `scripts/backup.sh` fa una còpia xifrada (pg_dump + AES-256, PBKDF2 600.000 iteracions) amb empremta SHA-256, per guardar-la fora de Supabase. `scripts/restore.sh` la comprova i la restaura **només en una base de dades buida**. Les eines `pg_dump`/`pg_restore` han de ser de la mateixa versió major que el servidor: si no ho són, indica-les amb `PG_BIN` (per exemple `/usr/lib/postgresql/16/bin`).
 - Prova automàtica (`packages/db-tests/test/security.test.ts`): la còpia no conté text llegible, una frase de pas incorrecta o un fitxer manipulat no es restauren, i després de restaurar la cadena de registres és idèntica i les proteccions d'immutabilitat continuen actives.
 
 ## Dependències
