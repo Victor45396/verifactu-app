@@ -270,9 +270,14 @@ export class DocumentService {
         const rect = await tx.query(`select 1 from public.documents where rectified_document_id = $1 and status = 'issued'`, [id]);
         if (rect.rowCount) throw conflict('La factura té rectificatives emeses i no es pot anul·lar');
         const company = await loadCompany(tx, companyId);
+        // Si l'alta va ser rebutjada, la factura no consta a l'AEAT: anul·lació sense registre previ (SWeb, 9.2).
+        const alta = (await tx.query<{ state: string | null }>(
+          `select s.state from public.verifactu_records r join public.verifactu_record_status s on s.record_id = r.id
+            where r.document_id = $1 and r.record_type = 'alta' order by r.chain_seq desc limit 1`, [id])).rows[0];
         const r = await this.deps.records.anulacion(tx, {
           company: { id: company.id, nif: company.nif, legalName: company.legal_name, aeatEnv: company.aeat_env },
           document: { id, number: doc.number!, issueDate: doc.issue_date! },
+          sinRegistroPrevio: alta?.state === 'Incorrecto',
         });
         recordId = r.recordId;
       }

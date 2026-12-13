@@ -5,7 +5,8 @@ import pg from 'pg';
 const root = resolve(import.meta.dirname, '../../..');
 const base = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/verifactu_test';
 const url = new URL(base);
-url.pathname = '/verifactu_api_test';
+const DB_NAME = process.env.TEST_DB_NAME ?? 'verifactu_api_test';
+url.pathname = `/${DB_NAME}`;
 export const API_DATABASE_URL = url.toString();
 
 /** Base de dades neta amb la simulació de Supabase i totes les migracions. */
@@ -14,8 +15,8 @@ export default async function setup(): Promise<void> {
   adminUrl.pathname = '/postgres';
   const admin = new pg.Client({ connectionString: adminUrl.toString() });
   await admin.connect();
-  await admin.query('drop database if exists verifactu_api_test with (force)');
-  await admin.query('create database verifactu_api_test');
+  await admin.query(`drop database if exists ${DB_NAME} with (force)`);
+  await admin.query(`create database ${DB_NAME}`);
   await admin.end();
   const c = new pg.Client({ connectionString: API_DATABASE_URL });
   await c.connect();

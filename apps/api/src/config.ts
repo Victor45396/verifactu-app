@@ -22,6 +22,8 @@ const schema = z.object({
   VF_SYSTEM_VERSION: z.string().max(50).default('0.6.0'),
   VF_INSTALLATION_NUMBER: z.string().max(100).optional(),
   VF_MULTI_OT: z.enum(['S', 'N']).default('S'),
+  /** Clau mestra per xifrar certificats (32 bytes en base64). */
+  CERT_MASTER_KEY: z.string().optional(),
 }).refine((c) => c.SUPABASE_JWT_SECRET || c.SUPABASE_JWKS_URL, {
   message: 'Cal SUPABASE_JWT_SECRET o SUPABASE_JWKS_URL',
 });

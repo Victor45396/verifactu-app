@@ -14,6 +14,7 @@ import type { Mailer } from './services/mailer.js';
 import { requireRole } from './services/membership.js';
 import { renderDocumentPdf, type PdfExtras } from './services/pdf.js';
 import { verifyChain } from '@verifactu/verifactu';
+import { VerifactuService } from './services/verifactu.js';
 import { documentsWorkbook, quarterRange, vatReport, vatWorkbook } from './services/reports.js';
 
 export interface AppDeps {
@@ -23,6 +24,8 @@ export interface AppDeps {
   mailer: Mailer;
   /** Afegeix el QR i la llegenda al PDF (motor VERI*FACTU, fase 6). */
   pdfExtras?: (companyId: string, documentId: string) => Promise<Pick<PdfExtras, 'qr'>>;
+  /** Clau mestra (base64, 32 bytes) per xifrar els certificats electrònics. */
+  certMasterKey?: string | undefined;
   corsOrigin?: string;
   logger?: boolean;
 }
@@ -37,6 +40,7 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 1_048_576, trustProxy: true });
   const docs = new DocumentService({ db: deps.db, records: deps.records });
+  const vf = new VerifactuService({ db: deps.db, records: deps.records, masterKey: deps.certMasterKey });
 
   app.decorateRequest('user', null as unknown as AuthUser);
 
@@ -232,6 +236,44 @@ export function buildApp(deps: AppDeps): FastifyInstance {
            join public.companies c on c.id = r.company_id and c.nif = r.issuer_nif where r.company_id = $1 order by r.chain_seq`, [companyId]);
       return verifyChain(rows.map((r) => ({ id: r.id, chainSeq: Number(r.chain_seq), hash: r.hash, previousHash: r.previous_hash, hashInput: r.hash_input, xml: r.xml })));
     });
+  });
+
+  app.post('/v1/companies/:companyId/verifactu/records/:id/correct', async (req, reply) => {
+    const { companyId, id } = p(req);
+    return reply.code(201).send(await vf.correct(ctx(req), companyId, id));
+  });
+
+  app.get('/v1/companies/:companyId/verifactu/submissions', async (req) => {
+    const { companyId } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin', 'billing', 'viewer']);
+    return deps.db.asUser(req.user.id, async (tx) => ({
+      submissions: (await tx.query(
+        `select id, environment, record_count, sent_at, finished_at, http_status, global_state, csv, wait_seconds, fault_code, fault_message, transport_error
+           from public.verifactu_submissions where company_id = $1 order by sent_at desc limit 100`, [companyId])).rows,
+    }));
+  });
+
+  // --- Certificat electrònic (només administradors) ------------------------
+  app.get('/v1/companies/:companyId/certificate', async (req) => {
+    const { companyId } = p(req);
+    await requireRole(deps.db, req.user.id, companyId, ['admin']);
+    return deps.db.asUser(req.user.id, async (tx) => ({
+      certificate: (await tx.query(
+        `select id, label, subject_cn, holder_nif, serial_number, valid_from, valid_to, created_at from public.company_certificates
+          where company_id = $1 and revoked_at is null`, [companyId])).rows[0] ?? null,
+    }));
+  });
+
+  app.put('/v1/companies/:companyId/certificate', { bodyLimit: 200_000 }, async (req) => {
+    const { companyId } = p(req);
+    const body = z.object({ pfxBase64: z.string().min(100).max(100_000), password: z.string().max(200), isSeal: z.boolean().default(false), label: z.string().max(100).optional() }).parse(req.body);
+    return vf.uploadCertificate(ctx(req), companyId, body);
+  });
+
+  app.delete('/v1/companies/:companyId/certificate', async (req, reply) => {
+    const { companyId } = p(req);
+    await vf.revokeCertificate(ctx(req), companyId);
+    return reply.code(204).send();
   });
 
   // --- Informes i exportacions --------------------------------------------
