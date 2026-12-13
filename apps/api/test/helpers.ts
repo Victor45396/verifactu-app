@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { PgRecordGenerator, type SystemInfo } from '@verifactu/verifactu';
 import { SignJWT } from 'jose';
 import pg from 'pg';
-import { buildApp } from '../src/app.js';
+import { type AppDeps, buildApp } from '../src/app.js';
 import { supabaseVerifier } from '../src/auth.js';
 import { Db } from '../src/db.js';
 import type { RecordGenerator } from '../src/ports/record-generator.js';
@@ -18,7 +18,7 @@ export const system: SystemInfo = {
   version: '0.6.0-test', installationNumber: 'TEST-0001', onlyVerifactu: true, multiOt: true, multipleOt: false,
 };
 
-export function makeApp(records: RecordGenerator = new PgRecordGenerator({ system }), certMasterKey?: string) {
+export function makeApp(records: RecordGenerator = new PgRecordGenerator({ system }), certMasterKey?: string, extra: Partial<AppDeps> = {}) {
   const mailer = createMailer({ from: 'Proves <proves@exemple.test>' });
   const sent: unknown[] = [];
   const app = buildApp({
@@ -26,6 +26,7 @@ export function makeApp(records: RecordGenerator = new PgRecordGenerator({ syste
     pdfExtras: (c, d) => qrExtras(db, c, d),
     verifier: supabaseVerifier({ secret: SECRET, audience: 'authenticated' }),
     mailer: { send: async (m) => { sent.push(m); return mailer.send(m); } },
+    ...extra,
   });
   return { app, sent, records };
 }

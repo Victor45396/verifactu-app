@@ -4,10 +4,18 @@
   "version": "0.1.0",
   "description": "Software de facturació compatible amb VERI*FACTU (RD 1007/2023, Orden HAC/1177/2024)",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "pnpm -r --if-present test",
     "test:db": "pnpm --filter @verifactu/db-tests test",
     "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "pnpm": {
+    "overrides": {
+      "exceljs>unzipper": "^0.12.5",
+      "exceljs>uuid": "^11.1.1"
+    }
   }
 }

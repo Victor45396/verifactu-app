@@ -12,6 +12,8 @@ import {
 import { DocumentService, loadDocument, loadLines } from './services/documents.js';
 import type { Mailer } from './services/mailer.js';
 import { requireRole } from './services/membership.js';
+import { PrivacyService } from './services/privacy.js';
+import { RateLimiter, type RateLimitOptions } from './rate-limit.js';
 import { renderDocumentPdf, type PdfExtras } from './services/pdf.js';
 import { verifyChain } from '@verifactu/verifactu';
 import { VerifactuService } from './services/verifactu.js';
@@ -28,6 +30,10 @@ export interface AppDeps {
   certMasterKey?: string | undefined;
   corsOrigin?: string;
   logger?: boolean;
+  /** Límit de peticions per usuari (per defecte 600/minut). false el desactiva. */
+  rateLimit?: RateLimitOptions | false;
+  /** Intents d'autenticació fallits per IP abans de bloquejar-la (per defecte 100/minut). */
+  authFailLimit?: RateLimitOptions;
 }
 
 declare module 'fastify' {
@@ -41,6 +47,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 1_048_576, trustProxy: true });
   const docs = new DocumentService({ db: deps.db, records: deps.records });
   const vf = new VerifactuService({ db: deps.db, records: deps.records, masterKey: deps.certMasterKey });
+  const privacy = new PrivacyService(deps.db);
+  const userLimiter = deps.rateLimit === false ? null : new RateLimiter(deps.rateLimit ?? { max: 600, windowMs: 60_000 });
+  const authFails = new RateLimiter(deps.authFailLimit ?? { max: 100, windowMs: 60_000 });
+  const tooMany = (s: number) => new HttpError(429, 'too_many_requests', `Massa peticions. Torna-ho a provar d’aquí a ${s} s.`, { retryAfter: s });
 
   app.decorateRequest('user', null as unknown as AuthUser);
 
@@ -49,6 +59,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'no-referrer');
     reply.header('Cache-Control', 'no-store');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    reply.header('Cross-Origin-Resource-Policy', 'same-site');
+    reply.removeHeader('X-Powered-By');
     const origin = req.headers.origin;
     if (origin && deps.corsOrigin && origin === deps.corsOrigin) {
       reply.header('Access-Control-Allow-Origin', origin);
@@ -67,8 +82,25 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.addHook('onRequest', async (req) => {
     if (req.method === 'OPTIONS' || req.url === '/health') return;
     const h = req.headers.authorization;
-    if (!h?.startsWith('Bearer ')) throw new HttpError(401, 'unauthorized', 'Cal iniciar sessió');
-    req.user = await deps.verifier.verify(h.slice(7));
+    const ipBlocked = authFails.blocked(req.ip);
+    if (ipBlocked) throw tooMany(ipBlocked);
+    try {
+      if (!h?.startsWith('Bearer ')) throw new HttpError(401, 'unauthorized', 'Cal iniciar sessió');
+      req.user = await deps.verifier.verify(h.slice(7));
+    } catch (e) {
+      authFails.hit(req.ip);
+      throw e;
+    }
+    const wait = userLimiter?.hit(req.user.id) ?? 0;
+    if (wait) throw tooMany(wait);
+  });
+
+  // Primera barrera de permisos, abans de validar res: cal ser membre de l'empresa, i per escriure,
+  // administrador o facturació. Cada servei torna a comprovar el rol exacte que necessita.
+  app.addHook('preHandler', async (req) => {
+    const companyId = (req.params as { companyId?: string } | undefined)?.companyId;
+    if (companyId === undefined) return;
+    await requireRole(deps.db, req.user.id, companyId, req.method === 'GET' ? ['admin', 'billing', 'viewer'] : ['admin', 'billing']);
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -76,6 +108,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return reply.code(400).send({ error: 'bad_request', message: 'Dades no vàlides', details: err.issues });
     }
     const http = err instanceof HttpError ? err : fromDbError(err);
+    if (http?.status === 429) reply.header('Retry-After', String((http.details as { retryAfter: number }).retryAfter));
     if (http) return reply.code(http.status).send({ error: http.code, message: http.message, ...(http.details ? { details: http.details } : {}) });
     const e = err as { statusCode?: number; message?: string };
     if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ error: 'bad_request', message: e.message });
@@ -295,6 +328,49 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return reply.type(XLSX).header('Content-Disposition', `attachment; filename="iva_${q.year}${q.quarter ? `_T${q.quarter}` : ''}.xlsx"`).send(await vatWorkbook(report));
     }
     return report;
+  });
+
+  // --- Membres i permisos (només administradors) ---------------------------
+  const roleSchema = z.enum(['admin', 'billing', 'viewer']);
+  const memberParams = z.object({ companyId: z.string().uuid(), userId: z.string().uuid() });
+
+  app.get('/v1/companies/:companyId/members', async (req) => ({ members: await privacy.listMembers(ctx(req), p(req).companyId) }));
+
+  app.post('/v1/companies/:companyId/members', async (req, reply) => {
+    const b = z.object({ email: z.string().email().max(254), role: roleSchema }).parse(req.body);
+    return reply.code(201).send(await privacy.addMember(ctx(req), p(req).companyId, b.email, b.role));
+  });
+
+  app.put('/v1/companies/:companyId/members/:userId', async (req) => {
+    const { companyId, userId } = memberParams.parse(req.params);
+    return privacy.setRole(ctx(req), companyId, userId, z.object({ role: roleSchema }).parse(req.body).role);
+  });
+
+  app.delete('/v1/companies/:companyId/members/:userId', async (req, reply) => {
+    const { companyId, userId } = memberParams.parse(req.params);
+    await privacy.removeMember(ctx(req), companyId, userId);
+    return reply.code(204).send();
+  });
+
+  // --- Registre d'activitat (només administradors) -------------------------
+  app.get('/v1/companies/:companyId/audit', async (req) => {
+    const q = z.object({
+      limit: z.coerce.number().int().min(1).max(500).default(100), before: z.coerce.number().int().positive().optional(),
+      entity: z.string().max(50).optional(), entityId: z.string().uuid().optional(),
+    }).parse(req.query);
+    return { entries: await privacy.auditLog(ctx(req), p(req).companyId, q) };
+  });
+
+  // --- RGPD: accés/portabilitat i supressió de dades de clients --------------
+  app.get('/v1/companies/:companyId/customers/:id/export', async (req, reply) => {
+    const { companyId, id } = p(req);
+    const data = await privacy.exportCustomer(ctx(req), companyId, id);
+    return reply.header('Content-Disposition', `attachment; filename="client_${id}.json"`).send(data);
+  });
+
+  app.post('/v1/companies/:companyId/customers/:id/anonymize', async (req) => {
+    const { companyId, id } = p(req);
+    return privacy.anonymizeCustomer(ctx(req), companyId, id);
   });
 
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'not_found', message: notFound('Ruta').message }));
