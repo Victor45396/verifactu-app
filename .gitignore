@@ -11,3 +11,4 @@ coverage/
 *.key
 supabase/.temp/
 .DS_Store
+backups/

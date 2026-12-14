@@ -9,5 +9,7 @@ export function QrCode({ value, className }: { value: string; className?: string
     QRCode.toString(value, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }).then((s) => { if (alive) setSvg(s); });
     return () => { alive = false; };
   }, [value]);
-  return <div role="img" aria-label="Codi QR de verificació de l'AEAT" className={className} dangerouslySetInnerHTML={{ __html: svg }} />;
+  // Com a imatge (data URL) i no com a HTML inserit: un SVG dins d'<img> no pot executar res.
+  if (!svg) return <div role="img" aria-label="Codi QR de verificació de l'AEAT" className={className} />;
+  return <img alt="Codi QR de verificació de l'AEAT" className={className} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} />;
 }

@@ -20,6 +20,9 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/verifactu_test
       TZ: Europe/Madrid
+      # Les eines de còpia han de ser de la mateixa versió que el servidor (Postgres 16):
+      # s'executen des de la imatge oficial postgres:16 (vegeu el pas "Eines de Postgres 16")
+      PG_BIN: /tmp/pg16-bin
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,6 +31,15 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
+      - name: Eines de Postgres 16
+        run: |
+          mkdir -p "$PG_BIN"
+          for t in pg_dump pg_restore psql; do
+            printf '#!/bin/sh\nexec docker run --rm -i --network host postgres:16 %s "$@"\n' "$t" > "$PG_BIN/$t"
+            chmod +x "$PG_BIN/$t"
+          done
+          docker pull -q postgres:16
+          "$PG_BIN/pg_dump" --version
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test

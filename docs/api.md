@@ -42,3 +42,17 @@ cp .env.example .env.local   # omple DATABASE_URL i SUPABASE_JWT_SECRET
 pnpm --filter @verifactu/api dev
 pnpm --filter @verifactu/api test   # necessita Postgres 16 (DATABASE_URL)
 ```
+
+## Seguretat, membres i RGPD (fase 8)
+
+| Mètode | Ruta | Rol | Descripció |
+|---|---|---|---|
+| GET | `/v1/companies/:id/members` | admin | Membres amb correu i rol |
+| POST | `/v1/companies/:id/members` | admin | `{ email, role }`: afegeix un usuari ja registrat |
+| PUT | `/v1/companies/:id/members/:userId` | admin | `{ role }` (mai deixa l'empresa sense administrador: `VF300`) |
+| DELETE | `/v1/companies/:id/members/:userId` | admin | Treu un membre |
+| GET | `/v1/companies/:id/audit` | admin | Registre d'activitat (`limit`, `before`, `entity`, `entityId`) |
+| GET | `/v1/companies/:id/customers/:customerId/export` | admin | RGPD: dades del client en JSON |
+| POST | `/v1/companies/:id/customers/:customerId/anonymize` | admin | RGPD: anonimitza la fitxa i conserva les factures emeses |
+
+Respostes `429` amb `Retry-After` quan se supera el límit de peticions. Vegeu `docs/seguretat.md`.
