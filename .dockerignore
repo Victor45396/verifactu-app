@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+.git
+.env
+.env.*
+backups
+*.p12
+*.pfx
+*.pem
+*.key

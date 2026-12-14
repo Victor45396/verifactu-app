@@ -39,3 +39,16 @@ Les dades de `SistemaInformatico` (productor, NIF, nom, codi de 2 posicions, ver
 - `GET /v1/companies/:id/verifactu/records`: historial amb l'estat de cada registre (paginat per `chain_seq`).
 - `GET /v1/companies/:id/verifactu/records/:recordId`: registre complet (XML, cadena d'entrada) i respostes de l'AEAT.
 - `GET /v1/companies/:id/verifactu/integrity`: recalcula totes les empremtes i comprova enllaços i seqüència.
+
+## Revisió de la fase 9 contra documents oficials
+
+Consultats el 13-12-2026 a la seu electrònica de l'AEAT:
+
+| Punt | Document | Resultat |
+|---|---|---|
+| Màxim 1.000 registres per enviament | *Veri-Factu_Descripcion_SWeb*, apartat 3 | Confirmat |
+| `TiempoEsperaEnvio` inicial de 60 s | *Descripcion_SWeb*, apartat 6.4.4.1 | Confirmat |
+| Ubicació dels XSD i del WSDL | *Descripcion_SWeb*, apartats 7 i 8 (`prewww2.aeat.es` / `www2.agenciatributaria.gob.es`, `…/tikeV1.0/cont/ws/`) | Confirmada. Les còpies no s'han pogut comparar byte a byte des d'aquí: ho fa l'acció de GitHub **Esquemes de l'AEAT** (`scripts/verify-aeat-schemas.sh`) |
+| `ImporteTotal` inclou recàrrec d'equivalència i no la retenció; marge de 10 € | *FAQs-Desarrolladores*, apartat 20 | Confirmat |
+| `CuotaTotal` | *FAQs-Desarrolladores* i *Descripcion_SWeb* no la defineixen | **Continua pendent** (document *Validaciones y errores*). Una diferència només produiria un avís |
+| URL del QR | *DetalleEspecificacTecnCodigoQRfactura.pdf* | **No accessible des de l'entorn de desenvolupament.** Continua pendent: cal comprovar-ho escanejant un QR en l'entorn de proves (`docs/desplegament.md`, punt 4) |

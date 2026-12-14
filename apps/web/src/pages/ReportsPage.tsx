@@ -1,6 +1,7 @@
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Card, Field, Input, Notice, PageHeader, StatCard, Table, Tabs } from '../components/ui';
+import { live } from '../data';
 import { useCustomers, useDocuments, useExpenses, useProducts } from '../data/hooks';
 import { isFiscalKind } from '../data/types';
 import { date, money, pct } from '../lib/format';
@@ -145,7 +146,17 @@ export function ReportsPage() {
           </Table>
         </Card>
       )}
-      <p className="mt-4 text-xs text-slate-500">L'exportació a Excel (.xlsx) i PDF s'afegeix a la fase 5.</p>
+      {live ? (
+        <Card className="mt-6" title="Exportacions oficials (Excel)">
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => void live!.download(`/exports/documents.xlsx?from=${from}&to=${to}`, `llibre-factures_${from}_${to}.xlsx`)}><Download size={14} /> Llibre de factures emeses</Button>
+            {[1, 2, 3, 4].map((q) => (
+              <Button key={q} onClick={() => void live!.download(`/reports/vat?year=${year}&quarter=${q}&format=xlsx`, `iva_${year}_T${q}.xlsx`)}><Download size={14} /> IVA {q}T {year}</Button>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-slate-500">Calculats al servidor amb les dades de les factures emeses, tal com consten als registres.</p>
+        </Card>
+      ) : <p className="mt-4 text-xs text-slate-500">En mode demostració, les exportacions són en CSV.</p>}
     </>
   );
 }

@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { RecordStateBadge } from '../components/badges';
 import { Button, Card, Notice, PageHeader, StatCard, Table } from '../components/ui';
-import { isDemo, repo } from '../data';
+import { isDemo, live, repo } from '../data';
 import { useAction, useCompany, useRecords } from '../data/hooks';
 import { date } from '../lib/format';
 
@@ -14,6 +14,8 @@ export function VerifactuPage() {
   const { can } = useAuth();
   const [showAll, setShowAll] = useState(false);
   const simulate = useAction(async () => repo.simulateSubmission?.());
+  const correct = useAction(async (id: string) => live!.correctRecord(id));
+  const [error, setError] = useState<string | null>(null);
 
   const ordered = [...records].sort((a, b) => a.chainSeq - b.chainSeq);
   const brokenAt = ordered.findIndex((r, i) => (i === 0 ? r.previousHash !== null : r.previousHash !== ordered[i - 1]!.hash));
@@ -29,8 +31,7 @@ export function VerifactuPage() {
         )} />
       {isDemo && (
         <div className="mb-5"><Notice tone="amber">
-          Mode demostració: les empremtes es calculen amb el format oficial de l'AEAT, però no s'envia res. L'enviament real a l'entorn de
-          proves arriba a la fase 7.
+          Mode demostració: les empremtes es calculen amb el format oficial de l'AEAT, però no s'envia res.
         </Notice></div>
       )}
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -40,6 +41,7 @@ export function VerifactuPage() {
         <StatCard label="Entorn" value={company?.aeatEnv === 'prod' ? 'Producció' : 'Proves'} hint={company?.aeatEnv === 'prod' ? 'www1.agenciatributaria.gob.es' : 'prewww1.aeat.es'} tone="blue" />
       </div>
 
+      {error && <div className="mb-5"><Notice tone="red">{error}</Notice></div>}
       <Card className="mb-6">
         <div className="flex items-start gap-3">
           {brokenAt === -1
@@ -62,7 +64,15 @@ export function VerifactuPage() {
               <td className="px-5 py-3 font-mono text-xs" title={r.hash}>
                 <span className="inline-flex items-center gap-1"><Link2 size={12} className="text-slate-400" />{r.hash.slice(0, 12)}…</span>
               </td>
-              <td className="px-5 py-3"><RecordStateBadge state={r.state} simulated={r.simulated && r.state !== 'pending'} /></td>
+              <td className="px-5 py-3">
+                <div className="flex flex-col items-start gap-1">
+                  <RecordStateBadge state={r.state} simulated={r.simulated && r.state !== 'pending'} />
+                  {r.errorDescription && <span className="max-w-xs text-xs text-slate-500">{r.errorDescription}</span>}
+                  {live && can('settings') && (r.state === 'Incorrecto' || r.state === 'AceptadoConErrores') && (
+                    <Button size="sm" variant="ghost" onClick={async () => { setError(null); try { await correct.mutateAsync(r.id); } catch (e) { setError((e as Error).message); } }}>Esmenar</Button>
+                  )}
+                </div>
+              </td>
             </tr>
           ))}
         </Table>

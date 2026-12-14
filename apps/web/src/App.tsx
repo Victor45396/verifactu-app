@@ -15,7 +15,8 @@ import { SettingsPage } from './pages/SettingsPage';
 import { VerifactuPage } from './pages/VerifactuPage';
 
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { session } = useAuth();
+  const { session, loading } = useAuth();
+  if (loading) return <p className="p-8 text-sm text-slate-500">Carregant…</p>;
   return session ? children : <Navigate to="/entrar" replace />;
 }
 

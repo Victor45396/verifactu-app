@@ -1,0 +1,30 @@
+# Entorn complet en local amb Supabase CLI (vegeu docs/desplegament.md):
+#   supabase start            # Postgres + Auth en local; aplica supabase/migrations
+#   cp .env.example .env      # i omple-hi els valors que mostra `supabase status`
+#   docker compose up --build
+services:
+  api:
+    build: { context: ., args: { APP: api } }
+    env_file: .env
+    environment:
+      PORT: "8787"
+    ports: ["8787:8787"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., args: { APP: worker } }
+    env_file: .env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY}
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8787}
+    ports: ["8080:8080"]
+    restart: unless-stopped

@@ -13,6 +13,7 @@ import { DocumentService, loadDocument, loadLines } from './services/documents.j
 import type { Mailer } from './services/mailer.js';
 import { requireRole } from './services/membership.js';
 import { PrivacyService } from './services/privacy.js';
+import { RESOURCES, ResourceService, toCamel } from './services/resources.js';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.js';
 import { renderDocumentPdf, type PdfExtras } from './services/pdf.js';
 import { verifyChain } from '@verifactu/verifactu';
@@ -48,6 +49,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const docs = new DocumentService({ db: deps.db, records: deps.records });
   const vf = new VerifactuService({ db: deps.db, records: deps.records, masterKey: deps.certMasterKey });
   const privacy = new PrivacyService(deps.db);
+  const resources = new ResourceService(deps.db);
   const userLimiter = deps.rateLimit === false ? null : new RateLimiter(deps.rateLimit ?? { max: 600, windowMs: 60_000 });
   const authFails = new RateLimiter(deps.authFailLimit ?? { max: 100, windowMs: 60_000 });
   const tooMany = (s: number) => new HttpError(429, 'too_many_requests', `Massa peticions. Torna-ho a provar d’aquí a ${s} s.`, { retryAfter: s });
@@ -328,6 +330,44 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return reply.type(XLSX).header('Content-Disposition', `attachment; filename="iva_${q.year}${q.quarter ? `_T${q.quarter}` : ''}.xlsx"`).send(await vatWorkbook(report));
     }
     return report;
+  });
+
+  // --- Empresa i dades mestres ----------------------------------------------
+  app.post('/v1/companies', async (req, reply) => reply.code(201).send(await resources.createCompany(ctx(req), req.body)));
+  app.get('/v1/companies/:companyId', async (req) => resources.getCompany(ctx(req), p(req).companyId));
+  app.put('/v1/companies/:companyId', async (req) => resources.updateCompany(ctx(req), p(req).companyId, req.body));
+  for (const def of RESOURCES) {
+    app.get(`/v1/companies/:companyId/${def.path}`, async (req) => ({ items: await resources.list(ctx(req), p(req).companyId, def) }));
+    app.post(`/v1/companies/:companyId/${def.path}`, async (req, reply) => reply.code(201).send(await resources.create(ctx(req), p(req).companyId, def, req.body)));
+    app.put(`/v1/companies/:companyId/${def.path}/:id`, async (req) => {
+      const { companyId, id } = p(req);
+      return resources.update(ctx(req), companyId, def, id, req.body);
+    });
+  }
+
+  // Llistat de documents (amb línies) i de cobraments
+  app.get('/v1/companies/:companyId/documents', async (req) => {
+    const { companyId } = p(req);
+    const q = z.object({ kinds: z.string().regex(/^[a-z_,]+$/).optional(), limit: z.coerce.number().int().min(1).max(2000).default(1000) }).parse(req.query);
+    const kinds = q.kinds ? q.kinds.split(',') : null;
+    return deps.db.asUser(req.user.id, async (tx) => {
+      const { rows } = await tx.query(
+        `select d.*, d.issue_date::text as issue_date, d.operation_date::text as operation_date, d.due_date::text as due_date,
+                coalesce((select json_agg(l order by l.position) from public.document_lines l where l.document_id = d.id), '[]') as lines
+           from public.documents d where d.company_id = $1 and ($2::text[] is null or d.kind::text = any($2))
+          order by d.created_at desc limit $3`, [companyId, kinds, q.limit]);
+      return { items: rows.map(toCamel) };
+    });
+  });
+
+  app.get('/v1/companies/:companyId/payments', async (req) => {
+    const { companyId } = p(req);
+    const q = z.object({ documentId: z.string().uuid().optional() }).parse(req.query);
+    return deps.db.asUser(req.user.id, async (tx) => ({
+      items: (await tx.query(
+        `select id, document_id, paid_on::text as paid_on, amount, method, reference, created_at from public.payments
+          where company_id = $1 and ($2::uuid is null or document_id = $2) order by paid_on desc, created_at desc`, [companyId, q.documentId ?? null])).rows.map(toCamel),
+    }));
   });
 
   // --- Membres i permisos (només administradors) ---------------------------

@@ -1,11 +1,11 @@
-import { ArrowLeft, Ban, CreditCard, FileDiff, FileOutput, Mail, Printer } from 'lucide-react';
+import { ArrowLeft, Ban, CreditCard, FileDiff, FileDown, FileOutput, Mail, Printer } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { DocumentStatusBadge, RecordStateBadge } from '../components/badges';
 import { QrCode } from '../components/QrCode';
 import { Button, Card, Field, Input, Modal, Notice, Select } from '../components/ui';
-import { repo } from '../data';
+import { live, repo } from '../data';
 import { useAction, useBankAccounts, useCompany, useDocument, usePayments, useRecords } from '../data/hooks';
 import { KIND_LABELS, isFiscalKind, type DocumentKind, type Payment } from '../data/types';
 import { date, money, pct, today } from '../lib/format';
@@ -42,7 +42,15 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
   const [paidOn, setPaidOn] = useState(today());
   const [method, setMethod] = useState<Payment['method']>('transfer');
   const addPayment = useAction((p: Omit<Payment, 'id'>) => repo.addPayment(p));
-  const cancel = useAction((docId: string) => repo.cancelDocument(docId));
+  const cancel = useAction((a: { id: string; reason: string }) => repo.cancelDocument(a.id, a.reason));
+  const [reason, setReason] = useState('');
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailTo, setMailTo] = useState('');
+  const [notice, setNotice] = useState<{ tone: 'red' | 'green'; text: string } | null>(null);
+  const tryIt = async (fn: () => Promise<unknown>, ok?: string) => {
+    setNotice(null);
+    try { await fn(); if (ok) setNotice({ tone: 'green', text: ok }); } catch (e) { setNotice({ tone: 'red', text: (e as Error).message }); }
+  };
   const rectify = useAction((docId: string) => repo.createRectifyingDraft(docId));
   const convert = useAction((docId: string) => repo.convertToInvoiceDraft(docId));
 
@@ -56,6 +64,7 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
 
   return (
     <>
+      {notice && <div className="mb-4 no-print"><Notice tone={notice.tone}>{notice.text}</Notice></div>}
       <div className="mb-6 flex flex-col gap-3 no-print sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <Link to={section.basePath} className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Tornar"><ArrowLeft size={18} /></Link>
@@ -66,7 +75,10 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => window.print()}><Printer size={16} /> Imprimir o PDF</Button>
-          <Button disabled title="Disponible a la fase 5, amb el servei de correu"><Mail size={16} /> Enviar</Button>
+          {live && <Button onClick={() => tryIt(() => live!.download(`/documents/${doc.id}/pdf`, `${doc.number ?? 'document'}.pdf`))}><FileDown size={16} /> PDF oficial</Button>}
+          {live && can('write')
+            ? <Button onClick={() => setMailOpen(true)}><Mail size={16} /> Enviar</Button>
+            : !live && <Button disabled title="En mode demostració no s'envien correus"><Mail size={16} /> Enviar</Button>}
           {can('write') && fiscal && doc.status === 'issued' && pending > 0 && (
             <Button onClick={() => { setAmount(String(pending)); setPayOpen(true); }}><CreditCard size={16} /> Registrar cobrament</Button>
           )}
@@ -224,10 +236,17 @@ function DocumentDetail({ section, id }: { section: DocumentSection; id: string 
         </div>
       </Modal>
 
+      <Modal open={mailOpen} onClose={() => setMailOpen(false)} title={`Enviar ${doc.number} per correu`}
+        footer={<><Button onClick={() => setMailOpen(false)}>Cancel·lar</Button>
+          <Button variant="primary" disabled={!/^\S+@\S+\.\S+$/.test(mailTo)} onClick={async () => { setMailOpen(false); await tryIt(() => live!.emailDocument(doc.id, mailTo.trim()), `Enviat a ${mailTo.trim()}.`); }}>Enviar amb el PDF</Button></>}>
+        <Field label="Correu del destinatari">{(fid) => <Input id={fid} type="email" value={mailTo} onChange={(e) => setMailTo(e.target.value)} />}</Field>
+      </Modal>
+
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={`Anul·lar la factura ${doc.number}`}
         footer={<><Button onClick={() => setCancelOpen(false)}>No anul·lar</Button>
-          <Button variant="danger" onClick={async () => { await cancel.mutateAsync(doc.id); setCancelOpen(false); }}>Anul·lar definitivament</Button></>}>
+          <Button variant="danger" disabled={reason.trim().length < 3} onClick={async () => { await tryIt(() => cancel.mutateAsync({ id: doc.id, reason: reason.trim() })); setCancelOpen(false); }}>Anul·lar definitivament</Button></>}>
         <div className="flex flex-col gap-3 text-sm text-slate-700">
+          <Field label="Motiu (queda al registre d'activitat)">{(fid) => <Input id={fid} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />}</Field>
           <p>Es generarà un registre d'anul·lació encadenat i s'enviarà a l'AEAT. La factura no s'esborra: queda marcada com a anul·lada.</p>
           <p>Si la factura s'ha d'esmenar i no anul·lar del tot, fes servir <strong>Rectificar</strong>.</p>
         </div>

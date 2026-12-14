@@ -1,12 +1,14 @@
-import { Plus, Upload } from 'lucide-react';
+import { Plus, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router';
 import { ROLE_LABELS, useAuth } from '../auth/AuthProvider';
 import { Badge, Button, Card, Field, Input, Notice, PageHeader, Select, Table, Tabs } from '../components/ui';
-import { repo } from '../data';
+import { live, repo } from '../data';
+import type { CertificateInfo } from '../data/live';
 import { uid } from '../data/demo';
+import { useQuery } from '@tanstack/react-query';
 import { useAction, useBankAccounts, useCompany, useMembers, useSeries, useTaxRates } from '../data/hooks';
-import { KIND_LABELS, type BankAccount, type Company, type DocumentKind, type Series, type TaxRate } from '../data/types';
+import { KIND_LABELS, type MemberRole, type BankAccount, type Company, type DocumentKind, type Series, type TaxRate } from '../data/types';
 import { pct } from '../lib/format';
 import { isValidNif } from '../lib/nif';
 
@@ -154,31 +156,90 @@ function BanksTab() {
 
 function UsersTab() {
   const { data: members = [] } = useMembers();
+  const { session } = useAuth();
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<MemberRole>('billing');
+  const [error, setError] = useState<string | null>(null);
+  const run = useAction(async (fn: () => Promise<void>) => fn());
+  const act = async (fn: () => Promise<void>) => { setError(null); try { await run.mutateAsync(fn); } catch (e) { setError((e as Error).message); } };
   return (
     <Card title="Usuaris i permisos">
-      <Table head={['Nom', 'Correu', 'Rol']}>
+      {error && <div className="mb-4"><Notice tone="red">{error}</Notice></div>}
+      <Table head={['Correu', 'Rol', '']}>
         {members.map((m) => (
-          <tr key={m.userId}><td className="px-5 py-2.5 font-medium">{m.name}</td><td className="px-5 py-2.5">{m.email}</td><td className="px-5 py-2.5"><Badge tone={m.role === 'admin' ? 'blue' : 'slate'}>{ROLE_LABELS[m.role]}</Badge></td></tr>
+          <tr key={m.userId}>
+            <td className="px-5 py-2.5 font-medium">{m.email}</td>
+            <td className="px-5 py-2.5">
+              {live && m.userId !== session?.userId
+                ? <Select aria-label={`Rol de ${m.email}`} value={m.role} onChange={(e) => act(() => live!.setMemberRole(m.userId, e.target.value as MemberRole))}>
+                    {(['admin', 'billing', 'viewer'] as MemberRole[]).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                  </Select>
+                : <Badge tone={m.role === 'admin' ? 'blue' : 'slate'}>{ROLE_LABELS[m.role]}</Badge>}
+            </td>
+            <td className="px-5 py-2.5 text-right">
+              {live && m.userId !== session?.userId && (
+                <Button size="sm" variant="ghost" aria-label={`Treure ${m.email}`} onClick={() => act(() => live!.removeMember(m.userId))}><Trash2 size={14} /></Button>
+              )}
+            </td>
+          </tr>
         ))}
       </Table>
+      {live && (
+        <form className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(e) => { e.preventDefault(); void act(async () => { await live!.addMember(email.trim(), role); setEmail(''); }); }}>
+          <Field label="Afegir una persona (ha de tenir compte)" className="flex-1">{(id) => <Input id={id} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="correu@exemple.cat" />}</Field>
+          <Field label="Rol">{(id) => <Select id={id} value={role} onChange={(e) => setRole(e.target.value as MemberRole)}>
+            {(['admin', 'billing', 'viewer'] as MemberRole[]).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          </Select>}</Field>
+          <Button type="submit" variant="primary"><Plus size={16} /> Afegir</Button>
+        </form>
+      )}
       <ul className="mt-5 flex flex-col gap-1 text-sm text-slate-600">
-        <li><strong>Administrador:</strong> configuració, usuaris, certificat i tota la facturació.</li>
-        <li><strong>Facturació:</strong> clients, productes, esborranys, emissió, rectificació i anul·lació.</li>
+        <li><strong>Administrador:</strong> configuració, usuaris, certificat, anul·lacions i tota la facturació.</li>
+        <li><strong>Facturació:</strong> clients, productes, esborranys, emissió, rectificació i cobraments.</li>
         <li><strong>Consulta:</strong> només lectura de documents i informes.</li>
       </ul>
-      <p className="mt-4 text-xs text-slate-500">Les invitacions per correu s'activen amb Supabase Auth (fase 5).</p>
+      {!live && <p className="mt-4 text-xs text-slate-500">En mode demostració els usuaris són fixos.</p>}
     </Card>
   );
 }
 
 function CertificateTab() {
+  const { data: cert, refetch } = useQuery<CertificateInfo | null>({ queryKey: ['certificate'], queryFn: () => live!.getCertificate(), enabled: !!live });
+  const [file, setFile] = useState<File | null>(null);
+  const [password, setPassword] = useState('');
+  const [isSeal, setIsSeal] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'red' | 'green' | 'amber'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const upload = async () => {
+    if (!file || !live) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await live.uploadCertificate(await file.arrayBuffer(), password, isSeal);
+      setMsg(r.warnings.length ? { tone: 'amber', text: r.warnings.join(' ') } : { tone: 'green', text: 'Certificat desat i xifrat.' });
+      setFile(null); setPassword(''); await refetch();
+    } catch (e) { setMsg({ tone: 'red', text: (e as Error).message }); } finally { setBusy(false); }
+  };
   return (
     <Card title="Certificat electrònic">
       <div className="flex flex-col gap-3 text-sm text-slate-700">
         <p>Per enviar registres a l'AEAT cal un certificat electrònic qualificat (persona física, representant d'entitat o segell d'empresa) en format .p12 o .pfx.</p>
         <p>El certificat es xifra al servidor i només el servei d'enviaments el pot fer servir. No es guarda mai al navegador.</p>
-        <Notice tone="amber">La pujada del certificat s'activa a la fase 7, amb la connexió a l'entorn de proves de l'AEAT.</Notice>
-        <div><Button disabled><Upload size={16} /> Pujar certificat</Button></div>
+        {!live && <Notice tone="amber">En mode demostració no es pot pujar cap certificat.</Notice>}
+        {live && (cert
+          ? <Notice tone="green">Certificat actiu: {cert.subject} · NIF {cert.holderNif} · caduca el {cert.validTo ? new Date(cert.validTo).toLocaleDateString('ca-ES') : '—'}</Notice>
+          : <Notice tone="amber">Encara no hi ha cap certificat: les factures s'expedeixen però no s'envien a l'AEAT.</Notice>)}
+        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        {live && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Fitxer .p12 o .pfx">{(id) => <Input id={id} type="file" accept=".p12,.pfx,application/x-pkcs12" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />}</Field>
+            <Field label="Contrasenya del certificat">{(id) => <Input id={id} type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={isSeal} onChange={(e) => setIsSeal(e.target.checked)} /> És un segell electrònic d'empresa</label>
+            <div className="flex gap-2 sm:justify-end">
+              {cert && <Button variant="ghost" onClick={async () => { await live!.revokeCertificate(); await refetch(); }}>Revocar</Button>}
+              <Button variant="primary" disabled={!file || busy} onClick={upload}><Upload size={16} /> {cert ? 'Substituir' : 'Pujar'} certificat</Button>
+            </div>
+          </div>
+        )}
       </div>
     </Card>
   );
@@ -188,7 +249,7 @@ function DeclarationTab() {
   const { data: c } = useCompany();
   return (
     <Card title="Declaració responsable del sistema">
-      <Notice tone="amber">Esborrany. Cal completar les dades del productor del programari i no es pot signar fins que el sistema superi les proves de la fase 8.</Notice>
+      <Notice tone="amber">Esborrany. Cal completar les dades del productor del programari i l'ha de signar el productor del programari abans de distribuir-lo (RD 1007/2023, art. 13).</Notice>
       <div className="mt-5 flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 p-5 text-sm leading-relaxed">
         <p className="text-center font-semibold uppercase tracking-wide">Declaración responsable del sistema informático de facturación</p>
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[14rem_1fr]">
