@@ -1,9 +1,9 @@
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { UnavailableRecordGenerator } from '../src/ports/record-generator.js';
-import { createCompany, db, invoiceBody, makeApp, type TestCompany, TestRecordGenerator, token } from './helpers.js';
+import { createCompany, db, invoiceBody, makeApp, type TestCompany, token } from './helpers.js';
 
-const { app, sent, records } = makeApp();
+const { app, sent } = makeApp();
 let co: TestCompany;
 let adminT: string, billingT: string, viewerT: string, outsiderT: string;
 const auth = (t: string) => ({ authorization: `Bearer ${t}` });
@@ -233,9 +233,10 @@ describe('cobraments, PDF, correu i informes', () => {
     expect(vx.headers['content-type']).toContain('spreadsheetml');
   });
 
-  it('el generador de proves ha encadenat tots els registres', async () => {
-    const { rows } = await db.pool.query(`select chain_seq::int as s from public.verifactu_records where issuer_nif = $1 order by chain_seq`, [co.nif]);
-    expect(rows.map((r) => r.s)).toEqual(rows.map((_, i) => i + 1));
-    expect((records as TestRecordGenerator).calls.length).toBe(rows.length);
+  it('tots els registres de l’empresa formen una cadena íntegra', async () => {
+    const r = await app.inject({ method: 'GET', url: `${base()}/verifactu/integrity`, headers: auth(viewerT) });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().ok).toBe(true);
+    expect(r.json().checked).toBeGreaterThan(10);
   });
 });

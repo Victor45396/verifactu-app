@@ -79,6 +79,19 @@ export async function renderDocumentPdf(doc: DocumentRow, lines: LineRow[], extr
   if (doc.due_date) { text(`Venciment: ${date(doc.due_date)}`, A4[0] - M, ry, { right: true }); ry -= 11; }
   y = Math.min(y, ry) - 14;
 
+  // QR tributari i llegenda VERI*FACTU a la part superior (OM HAC/1177/2024, art. 20 i 21):
+  // 35 mm (dins del rang de 30 a 40 mm), nivell de correcció M.
+  if (extras.qr && isFiscalKind(doc.kind) && doc.status !== 'draft') {
+    const img = await pdf.embedPng(extras.qr.png);
+    const size = 99.2;
+    const top = A4[1] - M + 4;
+    const x = (A4[0] - size) / 2 + 20;
+    page.drawImage(img, { x, y: top - size, width: size, height: size });
+    const legend = safe(extras.qr.legend);
+    page.drawText(legend, { x: x + (size - bold.widthOfTextAtSize(legend, 8)) / 2, y: top - size - 10, size: 8, font: bold });
+    y = Math.min(y, top - size - 26);
+  }
+
   if (cust) {
     text('DESTINATARI', M, y, { size: 8, f: bold, color: grey }); y -= 12;
     const ident = cust.nif ? `NIF: ${cust.nif}` : cust.id_number ? `${cust.id_country ?? ''} ${cust.id_number}` : '';
@@ -162,14 +175,6 @@ export async function renderDocumentPdf(doc: DocumentRow, lines: LineRow[], extr
   if (extras.bank?.iban) { ensure(12); text(`Pagament per transferència: ${extras.bank.iban}`, M, y, { size: 8 }); y -= 10; }
   if (doc.notes) { for (const l of wrap(doc.notes, font, 8, A4[0] - 2 * M)) { ensure(10); text(l, M, y, { size: 8, color: grey }); y -= 10; } }
 
-  // QR i llegenda VERI*FACTU a la primera pàgina (fase 6)
-  if (extras.qr && isFiscalKind(doc.kind)) {
-    const first = pdf.getPage(0);
-    const img = await pdf.embedPng(extras.qr.png);
-    const size = 99.2; // 35 mm, dins del rang de 30 a 40 mm
-    first.drawImage(img, { x: A4[0] - M - size, y: M, width: size, height: size });
-    first.drawText(safe(extras.qr.legend), { x: A4[0] - M - size, y: M - 10, size: 7, font: bold });
-  }
   if (doc.status === 'draft') {
     for (const p of pdf.getPages()) p.drawText('ESBORRANY', { x: 150, y: 400, size: 70, font: bold, color: rgb(0.85, 0.85, 0.88), opacity: 0.5 });
   }
