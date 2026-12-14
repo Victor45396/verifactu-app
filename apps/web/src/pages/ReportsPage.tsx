@@ -4,7 +4,7 @@ import { Button, Card, Field, Input, Notice, PageHeader, StatCard, Table, Tabs }
 import { useCustomers, useDocuments, useExpenses, useProducts } from '../data/hooks';
 import { isFiscalKind } from '../data/types';
 import { date, money, pct } from '../lib/format';
-import { computeTotals, lineBase, round2 } from '../lib/totals';
+import { computeTotals, lineBase, pendingOf, round2 } from '../lib/totals';
 
 type View = 'periode' | 'iva' | 'clients' | 'productes' | 'pendents';
 
@@ -136,11 +136,11 @@ export function ReportsPage() {
       )}
 
       {view === 'pendents' && (
-        <Card title="Factures pendents de cobrament" actions={<Button size="sm" onClick={() => downloadCsv('pendents.csv', [['Número', 'Client', 'Venciment', 'Pendent'], ...unpaid.map((d) => [d.number!, d.customerSnapshot?.legalName ?? '', d.dueDate ?? '', n(d.grandTotal - d.paidAmount)])])}><Download size={14} /> CSV</Button>}>
+        <Card title="Factures pendents de cobrament" actions={<Button size="sm" onClick={() => downloadCsv('pendents.csv', [['Número', 'Client', 'Venciment', 'Pendent'], ...unpaid.map((d) => [d.number!, d.customerSnapshot?.legalName ?? '', d.dueDate ?? '', n(pendingOf(d))])])}><Download size={14} /> CSV</Button>}>
           <Table head={['Número', 'Client', 'Venciment', 'Pendent']}>
             {unpaid.map((d) => (
               <tr key={d.id}><td className="px-5 py-2.5 font-medium">{d.number}</td><td className="px-5 py-2.5">{d.customerSnapshot?.legalName}</td>
-                <td className="px-5 py-2.5">{date(d.dueDate)}</td><td className="px-5 py-2.5 tabular-nums">{money(round2(d.grandTotal - d.paidAmount))}</td></tr>
+                <td className="px-5 py-2.5">{date(d.dueDate)}</td><td className="px-5 py-2.5 tabular-nums">{money(pendingOf(d))}</td></tr>
             ))}
           </Table>
         </Card>

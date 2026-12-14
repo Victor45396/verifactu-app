@@ -7,7 +7,7 @@ import { Button, Card, PageHeader, StatCard, Table } from '../components/ui';
 import { useDocuments, useRecords } from '../data/hooks';
 import { isFiscalKind, type Document } from '../data/types';
 import { date, money, monthShort, plural } from '../lib/format';
-import { round2 } from '../lib/totals';
+import { pendingOf, round2 } from '../lib/totals';
 
 const sum = (docs: Document[], f: (d: Document) => number) => round2(docs.reduce((a, d) => a + f(d), 0));
 
@@ -53,7 +53,7 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Facturat aquest mes" value={money(sum(thisMonth, (d) => d.baseTotal))} hint={`${plural(thisMonth.length, 'factura', 'factures')} · base imposable`} />
         <StatCard label={`Facturat el ${year}`} value={money(sum(thisYear, (d) => d.baseTotal))} hint={`${plural(thisYear.length, 'factura', 'factures')} · base imposable`} tone="blue" />
-        <StatCard label="Pendent de cobrament" value={money(sum(unpaid, (d) => d.grandTotal - d.paidAmount))} hint={`${plural(unpaid.length, 'factura', 'factures')}, ${plural(overdue.length, 'vençuda', 'vençudes')}`} tone="amber" />
+        <StatCard label="Pendent de cobrament" value={money(sum(unpaid, (d) => pendingOf(d)))} hint={`${plural(unpaid.length, 'factura', 'factures')}, ${plural(overdue.length, 'vençuda', 'vençudes')}`} tone="amber" />
         <StatCard label={`IVA repercutit ${quarter + 1}T`} value={money(sum(thisQuarter, (d) => d.taxTotal))} hint="Trimestre en curs" tone="green" />
       </div>
 
@@ -89,7 +89,7 @@ export function DashboardPage() {
             )}
             {overdue.length > 0 && (
               <li className="flex gap-3"><AlertTriangle size={18} className="shrink-0 text-red-600" />
-                <Link to="/factures?estat=vencuda" className="hover:underline">{plural(overdue.length, 'factura vençuda', 'factures vençudes')} per {money(sum(overdue, (d) => d.grandTotal - d.paidAmount))}</Link></li>
+                <Link to="/factures?estat=vencuda" className="hover:underline">{plural(overdue.length, 'factura vençuda', 'factures vençudes')} per {money(sum(overdue, (d) => pendingOf(d)))}</Link></li>
             )}
             {drafts.length > 0 && (
               <li className="flex gap-3"><FilePlus2 size={18} className="shrink-0 text-slate-500" />

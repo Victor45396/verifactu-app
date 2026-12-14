@@ -28,9 +28,9 @@ export function validateForIssue(d: Document): string[] {
   if (d.kind === 'invoice' && !d.customerId) errors.push('Una factura completa necessita un client amb NIF i adreça.');
   if (isFiscalKind(d.kind) && !d.description.trim()) errors.push('Escriu una descripció general de l\'operació (apareix al registre VERI*FACTU).');
   if (d.kind === 'simplified') {
-    const total = computeTotals(d.lines, d.withholdingPct).total;
-    if (total > 3000) errors.push('Una factura simplificada no pot superar 3.000 € (RD 1619/2012 art. 4).');
-    else if (total > 400) errors.push('Atenció: per sobre de 400 € només es pot emetre simplificada en els sectors de l\'art. 4.1 del RD 1619/2012.');
+    const total = computeTotals(d.lines, d.withholdingPct).invoiceTotal;
+    if (total > 3000) errors.push('Una factura simplificada no pot superar 3.000 € IVA inclòs (RD 1619/2012, art. 4.1).');
+    else if (total > 400) errors.push('Atenció: per sobre de 400 € IVA inclòs només es pot emetre simplificada en els sectors de l\'art. 4.1 del RD 1619/2012.');
   }
   if (d.kind === 'rectifying' && !d.rectificationReason.trim()) errors.push('Indica la causa de la rectificació.');
   return errors;
@@ -221,8 +221,11 @@ export function DocumentEditor({ section, id, kind }: { section: DocumentSection
                 </dd>
               </div>
               <div className="mt-2 flex justify-between border-t border-slate-200 pt-3 text-base font-semibold text-ink">
-                <dt>Total</dt><dd className="tabular-nums">{money(totals.total)}</dd>
+                <dt>Total factura</dt><dd className="tabular-nums">{money(totals.invoiceTotal)}</dd>
               </div>
+              {totals.withholding !== 0 && (
+                <div className="flex justify-between font-medium text-ink"><dt>Total a cobrar</dt><dd className="tabular-nums">{money(totals.payable)}</dd></div>
+              )}
             </dl>
             <p className="mt-3 text-xs text-slate-500">Càlcul previ. El motor de facturació el confirma en emetre.</p>
           </Card>
@@ -237,7 +240,7 @@ export function DocumentEditor({ section, id, kind }: { section: DocumentSection
       <Modal open={confirm} onClose={() => setConfirm(false)} title={`Emetre ${KIND_LABELS[doc.kind].singular.toLowerCase()}`}
         footer={<><Button onClick={() => setConfirm(false)}>Cancel·lar</Button><Button variant="primary" onClick={onIssue} disabled={issue.isPending}>Emetre definitivament</Button></>}>
         <div className="flex flex-col gap-3 text-sm text-slate-700">
-          <p>Total: <strong className="tabular-nums">{money(totals.total)}</strong>.</p>
+          <p>Total factura: <strong className="tabular-nums">{money(totals.invoiceTotal)}</strong>{totals.withholding !== 0 && <> · a cobrar: <strong className="tabular-nums">{money(totals.payable)}</strong></>}.</p>
           {isFiscalKind(doc.kind) ? (
             <p>En emetre, la factura rep un número definitiu, es genera el registre de facturació encadenat i s'envia a l'AEAT. Després ja no es pot modificar ni esborrar: per corregir-la caldrà una factura rectificativa o anul·lar-la.</p>
           ) : (

@@ -1,5 +1,5 @@
 import { madridTimestamp, sha256Hex } from '../lib/hash';
-import { computeTotals, round2 } from '../lib/totals';
+import { computeTotals, payableOf, round2 } from '../lib/totals';
 import type { Repository } from './repository';
 import type {
   BankAccount, Company, Customer, Document, DocumentKind, DocumentLine, Expense, InvoiceType, Member, Payment, Product,
@@ -12,7 +12,7 @@ import { isFiscalKind } from './types';
  * Les dades són fictícies. Els registres VERI*FACTU es calculen amb el format oficial de l'empremta,
  * però no s'envien a l'AEAT: es marquen com a simulats.
  */
-const STORAGE_KEY = 'vf-demo-v1';
+const STORAGE_KEY = 'vf-demo-v2';
 
 interface State {
   company: Company;
@@ -52,7 +52,7 @@ function withTotals(d: Document): Document {
     taxTotal: t.tax,
     surchargeTotal: t.surcharge,
     withholdingTotal: t.withholding,
-    grandTotal: t.total,
+    grandTotal: t.invoiceTotal,
   };
 }
 
@@ -205,8 +205,8 @@ async function seed(): Promise<State> {
     const age = (Date.now() - Date.parse(issueDate)) / 864e5;
     if (age > 45 || r() < 0.4) {
       doc.paymentStatus = 'paid';
-      doc.paidAmount = doc.grandTotal;
-      state.payments.push({ id: uid(), documentId: doc.id, paidOn: isoDaysAgo(Math.max(0, age - 20)), amount: doc.grandTotal, method: 'transfer' });
+      doc.paidAmount = payableOf(doc);
+      state.payments.push({ id: uid(), documentId: doc.id, paidOn: isoDaysAgo(Math.max(0, age - 20)), amount: payableOf(doc), method: 'transfer' });
     }
     state.documents.push(doc);
     const rec = await buildRecord(state, doc, 'alta');
@@ -396,7 +396,7 @@ export class DemoRepository implements Repository {
     const d = s.documents.find((x) => x.id === p.documentId);
     if (d) {
       const paid = round2(s.payments.filter((x) => x.documentId === d.id).reduce((a, x) => a + x.amount, 0));
-      this.upsert(s.documents, { ...d, paidAmount: paid, paymentStatus: paid <= 0 ? 'pending' : paid < d.grandTotal ? 'partial' : 'paid' });
+      this.upsert(s.documents, { ...d, paidAmount: paid, paymentStatus: paid <= 0 ? 'pending' : paid < payableOf(d) ? 'partial' : 'paid' });
     }
     this.persist();
     return payment;
