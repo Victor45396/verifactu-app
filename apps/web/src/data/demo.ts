@@ -249,13 +249,18 @@ async function seed(): Promise<State> {
 
 export class DemoRepository implements Repository {
   private state: State | null = null;
+  private loading: Promise<State> | null = null;
 
-  private async load(): Promise<State> {
-    if (this.state) return this.state;
-    const raw = localStorage.getItem(STORAGE_KEY);
-    this.state = raw ? (JSON.parse(raw) as State) : await seed();
-    this.persist();
-    return this.state;
+  /** Una sola càrrega encara que diverses consultes la demanin alhora (si no, es generarien dues demos diferents). */
+  private load(): Promise<State> {
+    if (this.state) return Promise.resolve(this.state);
+    this.loading ??= (async () => {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      this.state = raw ? (JSON.parse(raw) as State) : await seed();
+      this.persist();
+      return this.state;
+    })();
+    return this.loading;
   }
 
   private persist() {
