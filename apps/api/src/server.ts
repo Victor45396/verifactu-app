@@ -26,6 +26,7 @@ const app = buildApp({
   pdfExtras: (companyId, documentId) => qrExtras(db, companyId, documentId),
   mailer: createMailer({ smtpUrl: config.SMTP_URL, from: config.MAIL_FROM }),
   corsOrigin: config.CORS_ORIGIN,
+  certMasterKey: config.CERT_MASTER_KEY,
   logger: true,
 });
 await app.listen({ port: config.PORT, host: config.HOST });

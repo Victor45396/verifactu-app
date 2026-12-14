@@ -18,11 +18,11 @@ export const system: SystemInfo = {
   version: '0.6.0-test', installationNumber: 'TEST-0001', onlyVerifactu: true, multiOt: true, multipleOt: false,
 };
 
-export function makeApp(records: RecordGenerator = new PgRecordGenerator({ system })) {
+export function makeApp(records: RecordGenerator = new PgRecordGenerator({ system }), certMasterKey?: string) {
   const mailer = createMailer({ from: 'Proves <proves@exemple.test>' });
   const sent: unknown[] = [];
   const app = buildApp({
-    db, records, corsOrigin: 'http://localhost:5173',
+    db, records, corsOrigin: 'http://localhost:5173', certMasterKey,
     pdfExtras: (c, d) => qrExtras(db, c, d),
     verifier: supabaseVerifier({ secret: SECRET, audience: 'authenticated' }),
     mailer: { send: async (m) => { sent.push(m); return mailer.send(m); } },

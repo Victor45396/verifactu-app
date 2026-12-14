@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@verifactu/aeat-client": "workspace:*",
     "@verifactu/billing": "workspace:*",
     "@verifactu/verifactu": "workspace:*",
     "exceljs": "^4.4.0",
